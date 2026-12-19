@@ -17,6 +17,7 @@ import { renderDetailsState } from './details-view.js';
 import { describeError } from './load-state.js';
 import { DEFAULT_RETRY, retry } from './retry.js';
 import { REQUEST_TIMEOUT_MS } from './config.js';
+import { showNotice } from './notice.js';
 // Джерело даних: API на localhost, імітація на GitHub Pages; ?source= має пріоритет.
 // Для імітації діє режим налагодження ?delay=мс і ?failureRate=0..1.
 const service = createService(readDataSource(new URL(window.location.href)), readMockOptions(window.location.search));
@@ -30,6 +31,8 @@ const view = {
     baseHref: window.location.href,
 };
 const rawId = readItemId(window.location.search);
+// Повідомлення після створення (?notice=created)
+showNotice(requireElement('#notice', HTMLParagraphElement));
 /**
  * Вміст з'являється після завантаження, коли браузер уже не шукає якір
  * з адреси (#reviews, #related) - прокручуємо до нього самі.

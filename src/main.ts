@@ -20,6 +20,7 @@ import { fillFilterForm, readQueryFromForm } from './filter-form.js';
 import { readLinkTarget } from './pagination-view.js';
 import { DEFAULT_QUERY } from './types/catalog-query.js';
 import type { CatalogQuery } from './types/catalog-query.js';
+import { showNotice } from './notice.js';
 
 const SEARCH_DELAY_MS = 250;
 
@@ -47,6 +48,9 @@ const view: CatalogView = {
   pagination: requireElement('#pagination', HTMLElement),
   baseHref: window.location.href,
 };
+
+// Повідомлення після видалення (?notice=deleted) - до того, як адресу буде переписано
+showNotice(requireElement('#notice', HTMLParagraphElement));
 
 // Стан каталогу - з адреси; некоректні параметри вже замінено значеннями за замовчуванням
 let query: CatalogQuery = readCatalogQuery(new URLSearchParams(window.location.search));

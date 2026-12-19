@@ -18,6 +18,7 @@ import { buildCatalogUrl, readCatalogQuery } from './catalog-query.js';
 import { fillFilterForm, readQueryFromForm } from './filter-form.js';
 import { readLinkTarget } from './pagination-view.js';
 import { DEFAULT_QUERY } from './types/catalog-query.js';
+import { showNotice } from './notice.js';
 const SEARCH_DELAY_MS = 250;
 // Джерело даних: API на localhost, імітація на GitHub Pages; ?source= має пріоритет.
 // Для імітації діє режим налагодження ?delay=мс і ?failureRate=0..1.
@@ -42,6 +43,8 @@ const view = {
     pagination: requireElement('#pagination', HTMLElement),
     baseHref: window.location.href,
 };
+// Повідомлення після видалення (?notice=deleted) - до того, як адресу буде переписано
+showNotice(requireElement('#notice', HTMLParagraphElement));
 // Стан каталогу - з адреси; некоректні параметри вже замінено значеннями за замовчуванням
 let query = readCatalogQuery(new URLSearchParams(window.location.search));
 const favorites = new Set();
