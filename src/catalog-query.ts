@@ -99,3 +99,21 @@ export function buildCatalogParams(query: CatalogQuery, perPage: number): Record
   }
   return params;
 }
+
+/** Параметри режиму налагодження й вибору джерела - не частина стану каталогу, але зберігаються. */
+const KEEP_PARAMS = ['delay', 'failureRate', 'source'] as const;
+
+/** Повна адреса сторінки каталогу для стану query (для history і посилань). */
+export function buildCatalogUrl(query: CatalogQuery, href: string): string {
+  const url = new URL(href);
+  const params = new URLSearchParams(writeCatalogQuery(query));
+  for (const name of KEEP_PARAMS) {
+    const value = url.searchParams.get(name);
+    if (value !== null) {
+      params.set(name, value);
+    }
+  }
+  url.search = params.toString();
+  url.hash = '';
+  return url.href;
+}

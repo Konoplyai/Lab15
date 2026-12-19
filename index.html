@@ -86,7 +86,7 @@
     </section>
 
     <section class="catalog" id="catalog" aria-labelledby="catalog-title">
-      <h2 id="catalog-title">Товари</h2>
+      <h2 id="catalog-title" tabindex="-1">Товари</h2>
       <p class="catalog__count" id="catalog-count" role="status">Завантаження…</p>
 
       <noscript>
@@ -101,6 +101,10 @@
         <button class="button button--secondary" type="reset" form="filters-form">Скинути фільтри</button>
       </div>
       <ul class="catalog__list" id="catalog-list"></ul>
+
+      <nav class="pagination" id="pagination" aria-label="Сторінки каталогу" hidden>
+        <ul class="pagination__list"></ul>
+      </nav>
 
       <!-- Скелетна картка (ЛР 14): ті самі чотири рядки підсітки, що й у картки -->
       <template id="skeleton-card-template">

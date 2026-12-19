@@ -1,8 +1,3 @@
-/**
- * Стан даних, що завантажуються з мережі. Розрізнюване об'єднання
- * замість набору прапорців: data існує лише в стані success, а
- * повідомлення - лише в стані error.
- */
 import { HttpError, NetworkError, NotFoundError, ParseError, isTimeoutError } from './errors.js';
 /**
  * Повідомлення для людини. Технічний текст («Сервер відповів 503 на
@@ -29,5 +24,9 @@ export function describeError(error) {
 /** Список від сервера - success або empty. */
 export function toListState(items) {
     return items.length === 0 ? { status: 'empty' } : { status: 'success', data: items };
+}
+/** Сторінка від сервера: empty, якщо за умовами нічого не знайдено. */
+export function toPageState(page) {
+    return page.total === 0 || page.data.length === 0 ? { status: 'empty' } : { status: 'success', data: page };
 }
 //# sourceMappingURL=load-state.js.map

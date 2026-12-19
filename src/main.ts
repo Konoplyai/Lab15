@@ -1,41 +1,37 @@
 /**
  * Точка входу сторінки каталогу: створює сервіс, знаходить елементи,
  * зберігає стан, реєструє обробники й викликає функції інших модулів.
- * Дані більше не імпортуються сторінкою: їх повертає сервіс із затримкою.
+ * Стан каталогу (пошук, категорія, наявність, сортування, сторінка) живе
+ * в адресному рядку; пошук, фільтри й поділ на сторінки виконує сервер.
  */
 import { readMockOptions } from './mock-service.js';
 import { createService } from './create-service.js';
 import { readDataSource } from './config.js';
 import { loadCatalog } from './catalog-loader.js';
-import { renderCatalogState } from './catalog-view.js';
-import { toListState } from './load-state.js';
 import { createLatestRequest } from './latest-request.js';
 import type { CatalogRenderOptions, CatalogView } from './catalog-view.js';
 import { requireElement } from './dom.js';
 import { handleCatalogClick } from './actions.js';
 import { formatFavoritesCount } from './format.js';
 import { debounce } from './debounce.js';
-import { DEFAULT_STATE } from './types/filter-state.js';
-import type { FilterState } from './types/filter-state.js';
-import type { Product } from './types/product.js';
-import {
-  buildFilterUrl,
-  getFilterControls,
-  parseFilterState,
-  readFilterState,
-  writeFilterState,
-} from './filters.js';
+import { getFilterControls } from './filters.js';
+import { buildCatalogUrl, readCatalogQuery } from './catalog-query.js';
+import { fillFilterForm, readQueryFromForm } from './filter-form.js';
+import { readLinkTarget } from './pagination-view.js';
+import { DEFAULT_QUERY } from './types/catalog-query.js';
+import type { CatalogQuery } from './types/catalog-query.js';
 
 const SEARCH_DELAY_MS = 250;
 
 // Джерело даних: API на localhost, імітація на GitHub Pages; ?source= має пріоритет.
 // Для імітації діє режим налагодження ?delay=мс і ?failureRate=0..1.
 const service = createService(readDataSource(new URL(window.location.href)), readMockOptions(window.location.search));
-// Кожен новий запит каталогу скасовує попередній
+// Кожна зміна стану скасовує попередній запит
 const nextSignal = createLatestRequest();
 
 const form = requireElement('#filters-form', HTMLFormElement);
 const favoritesCounter = requireElement('#favorites-counter', HTMLParagraphElement);
+const catalogTitle = requireElement('#catalog-title', HTMLHeadingElement);
 const controls = getFilterControls(form);
 const view: CatalogView = {
   list: requireElement('#catalog-list', HTMLUListElement),
@@ -48,50 +44,46 @@ const view: CatalogView = {
   retryButton: requireElement('#catalog-retry', HTMLButtonElement),
   emptyBox: requireElement('#catalog-empty', HTMLDivElement),
   emptyText: requireElement('#catalog-empty-text', HTMLParagraphElement),
+  pagination: requireElement('#pagination', HTMLElement),
   baseHref: window.location.href,
 };
 
-// Стан інтерфейсу - один об'єкт; початкове значення - з адреси (або DEFAULT_STATE)
-let state: FilterState = parseFilterState(window.location.search);
-// Останній отриманий від сервісу список (результат пошуку)
-let loaded: readonly Product[] = [];
+// Стан каталогу - з адреси; некоректні параметри вже замінено значеннями за замовчуванням
+let query: CatalogQuery = readCatalogQuery(new URLSearchParams(window.location.search));
 const favorites = new Set<string>();
 const renderOptions: CatalogRenderOptions = { favorites };
-writeFilterState(controls, state);
+fillFilterForm(controls, query);
+window.history.replaceState(null, '', buildCatalogUrl(query, window.location.href));
 
-function saveUrl(): void {
-  window.history.replaceState(null, '', buildFilterUrl(state, window.location.href));
-}
-
-/** Новий запит до сервісу: змінився пошуковий запит або скинуто фільтри. */
-async function reload(): Promise<void> {
-  saveUrl();
-  const items = await loadCatalog(service, view, state, renderOptions, nextSignal());
-  if (items !== null) {
-    loaded = items;
-  }
-}
-
-/** Категорія, наявність, сортування - без запиту, з уже отриманого списку. */
-function rerender(): void {
-  saveUrl();
-  if (view.list.getAttribute('aria-busy') === 'true' || !view.errorBox.hidden) {
-    // Відповіді ще немає або була помилка: новий запит з новим станом
-    void reload();
+/** Завантажує сторінку каталогу для поточного стану. */
+async function load(focusTitle = false): Promise<void> {
+  const page = await loadCatalog(service, view, query, renderOptions, nextSignal());
+  if (page === null) {
     return;
   }
-  renderCatalogState(view, toListState(loaded), state, renderOptions);
+  // Сервер нормалізує номер за межами (page=99 - остання сторінка): виправляємо адресу
+  if (page.page !== query.page) {
+    query = { ...query, page: page.page };
+    window.history.replaceState(null, '', buildCatalogUrl(query, window.location.href));
+  }
+  if (focusTitle) {
+    catalogTitle.focus();
+  }
 }
 
-function applyForm(): void {
-  const next = readFilterState(new FormData(form));
-  const queryChanged = next.query !== state.query;
-  state = next;
-  if (queryChanged) {
-    void reload();
+/**
+ * Новий стан: replace - під час набору пошуку (кожна літера не стає
+ * кроком історії), push - перехід сторінкою, зміна фільтрів, скидання.
+ */
+function setQuery(next: CatalogQuery, mode: 'push' | 'replace', focusTitle = false): void {
+  query = next;
+  const url = buildCatalogUrl(query, window.location.href);
+  if (mode === 'push') {
+    window.history.pushState(null, '', url);
   } else {
-    rerender();
+    window.history.replaceState(null, '', url);
   }
+  void load(focusTitle);
 }
 
 function handleFavoriteToggle(id: string, pressed: boolean): void {
@@ -103,8 +95,8 @@ function handleFavoriteToggle(id: string, pressed: boolean): void {
   favoritesCounter.textContent = formatFavoritesCount(favorites.size);
 }
 
-// Пошук - з відкладенням, щоб не надсилати запит на кожен символ
-const applySearchLater = debounce(applyForm, SEARCH_DELAY_MS);
+// Пошук - з відкладенням; новий запит повертає на першу сторінку
+const applySearchLater = debounce(() => setQuery(readQueryFromForm(form), 'replace'), SEARCH_DELAY_MS);
 
 form.addEventListener('input', (event) => {
   if (event.target === controls.query) {
@@ -112,36 +104,49 @@ form.addEventListener('input', (event) => {
   }
 });
 
-// Категорія, «Лише в наявності» й сортування - одразу після вибору
+// Категорія, «Лише в наявності» й сортування - новий запис в історії
 form.addEventListener('change', (event) => {
   if (event.target !== controls.query) {
-    applyForm();
+    setQuery(readQueryFromForm(form), 'push');
   }
 });
 
-// Enter у полі пошуку надсилає форму: скасовуємо перезавантаження сторінки
 form.addEventListener('submit', (event) => {
   event.preventDefault();
-  applyForm();
+  setQuery(readQueryFromForm(form), 'replace');
 });
 
 // Під час події reset поля ще мають старі значення, тому стан - з константи
 form.addEventListener('reset', () => {
   const resetFromEmptyState = view.emptyBox.contains(document.activeElement);
-  state = { ...DEFAULT_STATE };
-  void reload();
-  // Кнопка скидання в порожньому стані зникне разом зі старим рендером:
-  // повертаємо фокус у поле пошуку, а не губимо його на <body>
+  setQuery({ ...DEFAULT_QUERY }, 'push');
   if (resetFromEmptyState) {
     controls.query.focus();
   }
 });
 
-view.list.addEventListener('click', (event) => handleCatalogClick(event, view.list, handleFavoriteToggle));
-
-// Ручний повтор - з поточним станом фільтрів
-view.retryButton.addEventListener('click', () => {
-  void reload();
+// Перемикач сторінок: звичайне клацання - без перезавантаження, з записом в історії
+view.pagination.addEventListener('click', (event) => {
+  const page = readLinkTarget(event);
+  if (page === null) {
+    return;
+  }
+  event.preventDefault();
+  setQuery({ ...query, page }, 'push', true);
 });
 
-void reload();
+// «Назад» і «Вперед»: стан з адреси, форма й каталог - без зміни історії
+window.addEventListener('popstate', () => {
+  query = readCatalogQuery(new URLSearchParams(window.location.search));
+  fillFilterForm(controls, query);
+  void load();
+});
+
+view.list.addEventListener('click', (event) => handleCatalogClick(event, view.list, handleFavoriteToggle));
+
+// Ручний повтор - з поточним станом
+view.retryButton.addEventListener('click', () => {
+  void load();
+});
+
+void load();

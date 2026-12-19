@@ -3,13 +3,14 @@
  * розмітці від початку й лише перемикаються атрибутом hidden.
  */
 import { renderCatalog } from './catalog.js';
-import { applyFilters, calculateStats, countByCategory } from './collection.js';
+import { calculateStats, countByCategory } from './collection.js';
 import { describeEmptyResult } from './filters.js';
 import { formatFoundCount } from './format.js';
+import { renderPagination } from './pagination-view.js';
 import { renderStats } from './stats.js';
 import { requireElement } from './dom.js';
 import type { LoadState } from './load-state.js';
-import type { FilterState } from './types/filter-state.js';
+import type { CatalogQuery, Page } from './types/catalog-query.js';
 import type { Product } from './types/product.js';
 
 export const LOADING_TEXT = 'Завантаження…';
@@ -26,6 +27,7 @@ export interface CatalogView {
   retryButton: HTMLButtonElement;
   emptyBox: HTMLElement;
   emptyText: HTMLElement;
+  pagination: HTMLElement; // <nav aria-label="Сторінки каталогу">
   baseHref: string;
 }
 
@@ -41,23 +43,24 @@ function createSkeletons(template: HTMLTemplateElement): HTMLLIElement[] {
   });
 }
 
-function showEmpty(view: CatalogView, filter: FilterState): void {
+function showEmpty(view: CatalogView, filter: CatalogQuery): void {
   view.list.replaceChildren();
   view.emptyText.textContent = describeEmptyResult(filter);
   view.emptyBox.hidden = false;
   view.status.textContent = formatFoundCount(0);
+  view.pagination.hidden = true;
   renderStats(view.statsList, calculateStats([]), countByCategory([]));
 }
 
 /**
- * Показує стан каталогу. Пошук уже виконав сервер, тому категорія,
- * наявність і сортування застосовуються до отриманого списку, а query
- * лише виділяє збіг у назвах. Вичерпний switch за status.
+ * Показує стан каталогу. Пошук, фільтри, сортування й поділ на сторінки
+ * виконав сервер (ЛР 15): тут лише рендер отриманої сторінки, query
+ * виділяє збіг у назвах. Вичерпний switch за status.
  */
 export function renderCatalogState(
   view: CatalogView,
-  state: LoadState<readonly Product[]>,
-  filter: FilterState,
+  state: LoadState<Page<Product>>,
+  filter: CatalogQuery,
   options: CatalogRenderOptions,
 ): void {
   view.errorBox.hidden = true;
@@ -69,14 +72,11 @@ export function renderCatalogState(
       view.status.textContent = LOADING_TEXT;
       break;
     case 'success': {
-      const visible = applyFilters(state.data, { ...filter, query: '' });
-      if (visible.length === 0) {
-        showEmpty(view, filter);
-        break;
-      }
-      renderCatalog(visible, view.list, view.template, view.baseHref, { favorites: options.favorites, query: filter.query });
-      renderStats(view.statsList, calculateStats(visible), countByCategory(visible));
-      view.status.textContent = formatFoundCount(visible.length);
+      const { data, page, pages, total } = state.data;
+      renderCatalog(data, view.list, view.template, view.baseHref, { favorites: options.favorites, query: filter.query });
+      renderStats(view.statsList, calculateStats(data), countByCategory(data));
+      view.status.textContent = pages > 1 ? `${formatFoundCount(total)}, сторінка ${page} з ${pages}` : formatFoundCount(total);
+      renderPagination(view.pagination, page, pages, { ...filter, page }, view.baseHref);
       break;
     }
     case 'empty':
@@ -88,6 +88,7 @@ export function renderCatalogState(
       view.retryButton.hidden = !state.canRetry;
       view.errorBox.hidden = false;
       view.status.textContent = 'Каталог не завантажено';
+      view.pagination.hidden = true;
       renderStats(view.statsList, calculateStats([]), countByCategory([]));
       break;
     default: {

@@ -3,6 +3,7 @@
  * замість набору прапорців: data існує лише в стані success, а
  * повідомлення - лише в стані error.
  */
+import type { Page } from './types/catalog-query.js';
 import { HttpError, NetworkError, NotFoundError, ParseError, isTimeoutError } from './errors.js';
 
 export type LoadState<T> =
@@ -42,4 +43,9 @@ export function describeError(error: unknown): ErrorInfo {
 /** Список від сервера - success або empty. */
 export function toListState<T>(items: readonly T[]): LoadState<readonly T[]> {
   return items.length === 0 ? { status: 'empty' } : { status: 'success', data: items };
+}
+
+/** Сторінка від сервера: empty, якщо за умовами нічого не знайдено. */
+export function toPageState<T>(page: Page<T>): LoadState<Page<T>> {
+  return page.total === 0 || page.data.length === 0 ? { status: 'empty' } : { status: 'success', data: page };
 }
