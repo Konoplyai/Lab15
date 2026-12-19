@@ -5,9 +5,13 @@
  */
 import { normalize } from './collection.js';
 import { HttpError, NetworkError, NotFoundError, ParseError, isAbortError } from './errors.js';
-import { isProduct, isProductReview, parseList, parseOne } from './parse.js';
+import { isProduct, isProductReview, parseList, parseOne, parsePageResponse } from './parse.js';
+import { buildCatalogParams } from './catalog-query.js';
+import { PER_PAGE } from './types/catalog-query.js';
+import type { CatalogQuery, Page } from './types/catalog-query.js';
+import type { ProductPatch } from './types/product-patch.js';
 import type { ProductService } from './product-service.js';
-import type { Category, Product } from './types/product.js';
+import type { Category, NewProduct, Product } from './types/product.js';
 import type { ProductReview } from './types/review.js';
 
 /** Тип функції fetch: у перевірках її підміняють функцією з готовими відповідями. */
@@ -52,16 +56,31 @@ export function buildEqualsParams(field: string, value: string): Record<string, 
   return { _where: JSON.stringify({ [field]: { eq: value } }) };
 }
 
+export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+
+/**
+ * Налаштування fetch. Тіло - рядок JSON із Content-Type: application/json;
+ * без тіла (GET, DELETE) заголовка Content-Type немає.
+ */
+export function createRequestInit(method: HttpMethod, body: unknown, signal?: AbortSignal): RequestInit {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (body === undefined) {
+    return { method, headers, signal };
+  }
+  headers['Content-Type'] = 'application/json';
+  return { method, headers, body: JSON.stringify(body), signal };
+}
+
 /**
  * Запит і перевірка відповіді. fetch відхиляє проміс лише тоді, коли
  * відповіді немає зовсім, - це NetworkError (вихідна помилка в cause).
  * Відповідь 404 чи 500 - успішно отримана відповідь, код перевіряємо
  * самі. Скасування не загортаємо: сторінки розпізнають його isAbortError.
  */
-export async function requestText(fetchFn: FetchFn, url: URL, signal?: AbortSignal): Promise<string> {
+export async function requestText(fetchFn: FetchFn, url: URL, init: RequestInit): Promise<string> {
   let response: Response;
   try {
-    response = await fetchFn(url, { headers: { Accept: 'application/json' }, signal });
+    response = await fetchFn(url, init);
   } catch (error) {
     if (isAbortError(error)) {
       throw error;
@@ -95,8 +114,32 @@ export function createHttpService(baseUrl: string, fetchFn: FetchFn = fetch): Pr
     isItem: (value: unknown) => value is T,
     signal?: AbortSignal,
   ): Promise<T[]> {
-    const text = await requestText(fetchFn, buildUrl(baseUrl, path, params), signal);
+    const text = await requestText(fetchFn, buildUrl(baseUrl, path, params), createRequestInit('GET', undefined, signal));
     return parseOrThrow(() => parseList(text, isItem));
+  }
+
+  /**
+   * Запит до одного товару: 404 для GET, PATCH чи DELETE означає «товару
+   * не існує» (можливо, його вже видалив інший адміністратор).
+   */
+  async function requestOne(id: string, init: RequestInit): Promise<string> {
+    try {
+      return await requestText(fetchFn, buildUrl(baseUrl, `products/${encodeURIComponent(id)}`), init);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) {
+        throw new NotFoundError(id);
+      }
+      throw error;
+    }
+  }
+
+  /** Відповідь з одним товаром; сторінки працюють з об'єктом, який повернув сервер. */
+  function parseProduct(text: string): Product {
+    const product = parseOrThrow(() => parseOne(text, isProduct));
+    if (product === null) {
+      throw new ParseError();
+    }
+    return product;
   }
 
   return {
@@ -105,22 +148,7 @@ export function createHttpService(baseUrl: string, fetchFn: FetchFn = fetch): Pr
     },
 
     async getProduct(id: string, signal?: AbortSignal): Promise<Product> {
-      const url = buildUrl(baseUrl, `products/${encodeURIComponent(id)}`);
-      let text: string;
-      try {
-        text = await requestText(fetchFn, url, signal);
-      } catch (error) {
-        // 404 для одного товару означає «товару не існує»
-        if (error instanceof HttpError && error.status === 404) {
-          throw new NotFoundError(id);
-        }
-        throw error;
-      }
-      const product = parseOrThrow(() => parseOne(text, isProduct));
-      if (product === null) {
-        throw new ParseError();
-      }
-      return product;
+      return parseProduct(await requestOne(id, createRequestInit('GET', undefined, signal)));
     },
 
     getProductsByCategory(category: Category, signal?: AbortSignal): Promise<readonly Product[]> {
@@ -133,6 +161,30 @@ export function createHttpService(baseUrl: string, fetchFn: FetchFn = fetch): Pr
 
     getReviews(productId: string, signal?: AbortSignal): Promise<readonly ProductReview[]> {
       return getList('reviews', buildEqualsParams('productId', productId), isProductReview, signal);
+    },
+
+    async getPage(query: CatalogQuery, signal?: AbortSignal): Promise<Page<Product>> {
+      const url = buildUrl(baseUrl, 'products', buildCatalogParams(query, PER_PAGE));
+      const text = await requestText(fetchFn, url, createRequestInit('GET', undefined, signal));
+      const page = parseOrThrow(() => parsePageResponse(text, isProduct));
+      if (page === null) {
+        throw new ParseError();
+      }
+      return page;
+    },
+
+    async createProduct(item: NewProduct, signal?: AbortSignal): Promise<Product> {
+      // Тіло без id: ідентифікатор генерує сервер і повертає у відповіді 201
+      const text = await requestText(fetchFn, buildUrl(baseUrl, 'products'), createRequestInit('POST', item, signal));
+      return parseProduct(text);
+    },
+
+    async updateProduct(id: string, patch: ProductPatch, signal?: AbortSignal): Promise<Product> {
+      return parseProduct(await requestOne(id, createRequestInit('PATCH', patch, signal)));
+    },
+
+    async deleteProduct(id: string, signal?: AbortSignal): Promise<void> {
+      await requestOne(id, createRequestInit('DELETE', undefined, signal));
     },
   };
 }

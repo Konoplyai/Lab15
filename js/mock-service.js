@@ -7,7 +7,10 @@
  */
 import { delay } from './delay.js';
 import { NotFoundError, ServiceError } from './errors.js';
-import { isProduct, isProductReview, parseList, parseOne } from './parse.js';
+import { isProduct, isProductReview, parseList, parseOne, parsePageResponse } from './parse.js';
+import { applyFilters } from './collection.js';
+import { paginate } from './paginate.js';
+import { PER_PAGE } from './types/catalog-query.js';
 import { filterByCategory, filterByQuery, findById } from './collection.js';
 /** Звичайний режим: затримка 300-1200 мс, збоїв немає. */
 export const DEFAULT_MOCK_OPTIONS = {
@@ -15,6 +18,7 @@ export const DEFAULT_MOCK_OPTIONS = {
     maxDelayMs: 1200,
     failureRate: 0,
     random: Math.random,
+    createId: () => crypto.randomUUID(),
 };
 /** Випадкова затримка в межах налаштувань. */
 function pickDelay(options) {
@@ -29,7 +33,23 @@ async function respond(body, options, signal) {
     }
     return JSON.stringify(body);
 }
-export function createMockService(products, reviews, options = DEFAULT_MOCK_OPTIONS) {
+export function createMockService(initialProducts, reviews, options = DEFAULT_MOCK_OPTIONS) {
+    // Зміни живуть лише в пам'яті сторінки: після перезавантаження - знову початкові дані
+    let products = [...initialProducts];
+    function parseProduct(json) {
+        const product = parseOne(json, isProduct);
+        if (product === null) {
+            throw new ServiceError('Некоректна відповідь імітації');
+        }
+        return product;
+    }
+    function indexOf(id) {
+        const index = products.findIndex((product) => product.id === id);
+        if (index === -1) {
+            throw new NotFoundError(id);
+        }
+        return index;
+    }
     return {
         async getProducts(signal) {
             return parseList(await respond(products, options, signal), isProduct);
@@ -52,6 +72,40 @@ export function createMockService(products, reviews, options = DEFAULT_MOCK_OPTI
         async getReviews(productId, signal) {
             const found = reviews.filter((review) => review.productId === productId);
             return parseList(await respond(found, options, signal), isProductReview);
+        },
+        async getPage(query, signal) {
+            // Ті самі чисті функції ЛР 9, що раніше працювали в каталозі, тепер - «на сервері»
+            const found = applyFilters(products, query);
+            const page = paginate(found, query.page, PER_PAGE);
+            // Відповідь у форматі json-server, розбір - той самий, що й для API
+            const body = { first: 1, prev: page.page > 1 ? page.page - 1 : null, pages: page.pages, items: page.total, data: page.data };
+            const parsed = parsePageResponse(await respond(body, options, signal), isProduct);
+            if (parsed === null) {
+                throw new ServiceError('Некоректна відповідь імітації');
+            }
+            return parsed;
+        },
+        async createProduct(item, signal) {
+            const created = { ...item, id: options.createId() };
+            const json = await respond(created, options, signal);
+            products = [...products, created];
+            return parseProduct(json);
+        },
+        async updateProduct(id, patch, signal) {
+            const index = indexOf(id);
+            const current = products[index];
+            if (current === undefined) {
+                throw new NotFoundError(id);
+            }
+            const updated = { ...current, ...patch };
+            const json = await respond(updated, options, signal);
+            products = products.map((product) => (product.id === id ? updated : product));
+            return parseProduct(json);
+        },
+        async deleteProduct(id, signal) {
+            const removed = products[indexOf(id)];
+            await respond(removed, options, signal);
+            products = products.filter((product) => product.id !== id);
         },
     };
 }

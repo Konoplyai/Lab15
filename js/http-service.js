@@ -5,7 +5,9 @@
  */
 import { normalize } from './collection.js';
 import { HttpError, NetworkError, NotFoundError, ParseError, isAbortError } from './errors.js';
-import { isProduct, isProductReview, parseList, parseOne } from './parse.js';
+import { isProduct, isProductReview, parseList, parseOne, parsePageResponse } from './parse.js';
+import { buildCatalogParams } from './catalog-query.js';
+import { PER_PAGE } from './types/catalog-query.js';
 /** Адреса запиту: базова адреса + шлях + параметри запиту. */
 export function buildUrl(baseUrl, path, params = {}) {
     const url = new URL(path, baseUrl);
@@ -43,15 +45,27 @@ export function buildEqualsParams(field, value) {
     return { _where: JSON.stringify({ [field]: { eq: value } }) };
 }
 /**
+ * Налаштування fetch. Тіло - рядок JSON із Content-Type: application/json;
+ * без тіла (GET, DELETE) заголовка Content-Type немає.
+ */
+export function createRequestInit(method, body, signal) {
+    const headers = { Accept: 'application/json' };
+    if (body === undefined) {
+        return { method, headers, signal };
+    }
+    headers['Content-Type'] = 'application/json';
+    return { method, headers, body: JSON.stringify(body), signal };
+}
+/**
  * Запит і перевірка відповіді. fetch відхиляє проміс лише тоді, коли
  * відповіді немає зовсім, - це NetworkError (вихідна помилка в cause).
  * Відповідь 404 чи 500 - успішно отримана відповідь, код перевіряємо
  * самі. Скасування не загортаємо: сторінки розпізнають його isAbortError.
  */
-export async function requestText(fetchFn, url, signal) {
+export async function requestText(fetchFn, url, init) {
     let response;
     try {
-        response = await fetchFn(url, { headers: { Accept: 'application/json' }, signal });
+        response = await fetchFn(url, init);
     }
     catch (error) {
         if (isAbortError(error)) {
@@ -80,31 +94,38 @@ function parseOrThrow(parse) {
  */
 export function createHttpService(baseUrl, fetchFn = fetch) {
     async function getList(path, params, isItem, signal) {
-        const text = await requestText(fetchFn, buildUrl(baseUrl, path, params), signal);
+        const text = await requestText(fetchFn, buildUrl(baseUrl, path, params), createRequestInit('GET', undefined, signal));
         return parseOrThrow(() => parseList(text, isItem));
+    }
+    /**
+     * Запит до одного товару: 404 для GET, PATCH чи DELETE означає «товару
+     * не існує» (можливо, його вже видалив інший адміністратор).
+     */
+    async function requestOne(id, init) {
+        try {
+            return await requestText(fetchFn, buildUrl(baseUrl, `products/${encodeURIComponent(id)}`), init);
+        }
+        catch (error) {
+            if (error instanceof HttpError && error.status === 404) {
+                throw new NotFoundError(id);
+            }
+            throw error;
+        }
+    }
+    /** Відповідь з одним товаром; сторінки працюють з об'єктом, який повернув сервер. */
+    function parseProduct(text) {
+        const product = parseOrThrow(() => parseOne(text, isProduct));
+        if (product === null) {
+            throw new ParseError();
+        }
+        return product;
     }
     return {
         getProducts(signal) {
             return getList('products', {}, isProduct, signal);
         },
         async getProduct(id, signal) {
-            const url = buildUrl(baseUrl, `products/${encodeURIComponent(id)}`);
-            let text;
-            try {
-                text = await requestText(fetchFn, url, signal);
-            }
-            catch (error) {
-                // 404 для одного товару означає «товару не існує»
-                if (error instanceof HttpError && error.status === 404) {
-                    throw new NotFoundError(id);
-                }
-                throw error;
-            }
-            const product = parseOrThrow(() => parseOne(text, isProduct));
-            if (product === null) {
-                throw new ParseError();
-            }
-            return product;
+            return parseProduct(await requestOne(id, createRequestInit('GET', undefined, signal)));
         },
         getProductsByCategory(category, signal) {
             return getList('products', { category }, isProduct, signal);
@@ -114,6 +135,26 @@ export function createHttpService(baseUrl, fetchFn = fetch) {
         },
         getReviews(productId, signal) {
             return getList('reviews', buildEqualsParams('productId', productId), isProductReview, signal);
+        },
+        async getPage(query, signal) {
+            const url = buildUrl(baseUrl, 'products', buildCatalogParams(query, PER_PAGE));
+            const text = await requestText(fetchFn, url, createRequestInit('GET', undefined, signal));
+            const page = parseOrThrow(() => parsePageResponse(text, isProduct));
+            if (page === null) {
+                throw new ParseError();
+            }
+            return page;
+        },
+        async createProduct(item, signal) {
+            // Тіло без id: ідентифікатор генерує сервер і повертає у відповіді 201
+            const text = await requestText(fetchFn, buildUrl(baseUrl, 'products'), createRequestInit('POST', item, signal));
+            return parseProduct(text);
+        },
+        async updateProduct(id, patch, signal) {
+            return parseProduct(await requestOne(id, createRequestInit('PATCH', patch, signal)));
+        },
+        async deleteProduct(id, signal) {
+            await requestOne(id, createRequestInit('DELETE', undefined, signal));
         },
     };
 }

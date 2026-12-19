@@ -7,10 +7,15 @@
  */
 import { delay } from './delay.js';
 import { NotFoundError, ServiceError } from './errors.js';
-import { isProduct, isProductReview, parseList, parseOne } from './parse.js';
+import { isProduct, isProductReview, parseList, parseOne, parsePageResponse } from './parse.js';
+import { applyFilters } from './collection.js';
+import { paginate } from './paginate.js';
+import { PER_PAGE } from './types/catalog-query.js';
+import type { CatalogQuery, Page } from './types/catalog-query.js';
+import type { ProductPatch } from './types/product-patch.js';
 import { filterByCategory, filterByQuery, findById } from './collection.js';
 import type { ProductService } from './product-service.js';
-import type { Product } from './types/product.js';
+import type { NewProduct, Product } from './types/product.js';
 import type { ProductReview } from './types/review.js';
 
 export interface MockOptions {
@@ -18,6 +23,7 @@ export interface MockOptions {
   maxDelayMs: number;
   failureRate: number; // 0 - ніколи, 1 - завжди
   random: () => number; // Math.random або передбачуване джерело
+  createId: () => string; // id нового товару; у перевірках - передбачуваний
 }
 
 /** Звичайний режим: затримка 300-1200 мс, збоїв немає. */
@@ -26,6 +32,7 @@ export const DEFAULT_MOCK_OPTIONS: Readonly<MockOptions> = {
   maxDelayMs: 1200,
   failureRate: 0,
   random: Math.random,
+  createId: () => crypto.randomUUID(),
 };
 
 /** Випадкова затримка в межах налаштувань. */
@@ -44,10 +51,29 @@ async function respond(body: unknown, options: MockOptions, signal?: AbortSignal
 }
 
 export function createMockService(
-  products: readonly Product[],
+  initialProducts: readonly Product[],
   reviews: readonly ProductReview[],
   options: MockOptions = DEFAULT_MOCK_OPTIONS,
 ): ProductService {
+  // Зміни живуть лише в пам'яті сторінки: після перезавантаження - знову початкові дані
+  let products: Product[] = [...initialProducts];
+
+  function parseProduct(json: string): Product {
+    const product = parseOne(json, isProduct);
+    if (product === null) {
+      throw new ServiceError('Некоректна відповідь імітації');
+    }
+    return product;
+  }
+
+  function indexOf(id: string): number {
+    const index = products.findIndex((product) => product.id === id);
+    if (index === -1) {
+      throw new NotFoundError(id);
+    }
+    return index;
+  }
+
   return {
     async getProducts(signal?: AbortSignal): Promise<readonly Product[]> {
       return parseList(await respond(products, options, signal), isProduct);
@@ -74,6 +100,44 @@ export function createMockService(
     async getReviews(productId: string, signal?: AbortSignal): Promise<readonly ProductReview[]> {
       const found = reviews.filter((review) => review.productId === productId);
       return parseList(await respond(found, options, signal), isProductReview);
+    },
+
+    async getPage(query: CatalogQuery, signal?: AbortSignal): Promise<Page<Product>> {
+      // Ті самі чисті функції ЛР 9, що раніше працювали в каталозі, тепер - «на сервері»
+      const found = applyFilters(products, query);
+      const page = paginate(found, query.page, PER_PAGE);
+      // Відповідь у форматі json-server, розбір - той самий, що й для API
+      const body = { first: 1, prev: page.page > 1 ? page.page - 1 : null, pages: page.pages, items: page.total, data: page.data };
+      const parsed = parsePageResponse(await respond(body, options, signal), isProduct);
+      if (parsed === null) {
+        throw new ServiceError('Некоректна відповідь імітації');
+      }
+      return parsed;
+    },
+
+    async createProduct(item: NewProduct, signal?: AbortSignal): Promise<Product> {
+      const created: Product = { ...item, id: options.createId() };
+      const json = await respond(created, options, signal);
+      products = [...products, created];
+      return parseProduct(json);
+    },
+
+    async updateProduct(id: string, patch: ProductPatch, signal?: AbortSignal): Promise<Product> {
+      const index = indexOf(id);
+      const current = products[index];
+      if (current === undefined) {
+        throw new NotFoundError(id);
+      }
+      const updated: Product = { ...current, ...patch };
+      const json = await respond(updated, options, signal);
+      products = products.map((product) => (product.id === id ? updated : product));
+      return parseProduct(json);
+    },
+
+    async deleteProduct(id: string, signal?: AbortSignal): Promise<void> {
+      const removed = products[indexOf(id)];
+      await respond(removed, options, signal);
+      products = products.filter((product) => product.id !== id);
     },
   };
 }
