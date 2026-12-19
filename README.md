@@ -1,6 +1,6 @@
 # Грядка — сайт каталогу товарів для саду й городу
 
-**Клієнтські технології Web-програмування. Лабораторна робота №14.** Читання даних з REST API: fetch, стани завантаження, обробка помилок і повторна спроба.
+**Клієнтські технології Web-програмування. Лабораторна робота №15.** Повний CRUD із сервером: створення, редагування й видалення, серверні пошук, фільтрація та пагінація.
 
 Виконав: Конопля Іван, ІН-42/1.
 
@@ -22,8 +22,8 @@
 ## Структура
 
 ```
-Lab14/
-├── api/db.json      (дані REST API для json-server)
+Lab15/
+├── api/db.seed.json (початкові дані REST API; робочий api/db.json - у .gitignore)
 ├── package.json, package-lock.json, tsconfig.json
 ├── src/             (вихідний код TypeScript)
 ├── js/              (результат компіляції, не редагувати)
@@ -48,6 +48,42 @@ Lab14/
 ## Джерела медіа
 
 Ілюстрації товарів і відео створено для цього проєкту на основі емодзі зі шрифту Segoe UI Emoji (Microsoft, Windows); фото зі сторонніх сайтів не використовуються.
+
+## CRUD і серверна пагінація (ЛР 15)
+
+```
+npm run api:reset  # api/db.seed.json -> api/db.json (потім перезапустити npm run api)
+npm run api        # REST API на http://localhost:3000/
+```
+
+| Операція | Запит | Тіло | Відповідь json-server |
+|---|---|---|---|
+| сторінка каталогу | `GET /products?_sort=-price&_page=2&_per_page=6&_where={…}` | - | 200, `{ first, prev, next, last, pages, items, data }` |
+| створення | `POST /products` | товар без `id`, `Content-Type: application/json` | 201, товар з `id` від сервера |
+| часткова зміна | `PATCH /products/5` | лише змінені поля, наприклад `{"price":290}` | 200, товар після злиття |
+| видалення | `DELETE /products/5` | - | 200, видалений товар |
+| неіснуючий товар | `GET`, `PATCH` або `DELETE /products/x9` | | 404 - `NotFoundError` |
+
+| Модуль | Що в ньому |
+|---|---|
+| `src/types/catalog-query.ts` | `CatalogQuery`, `DEFAULT_QUERY`, `PER_PAGE = 6`, `Page<T>` |
+| `src/types/product-patch.ts` | `ProductPatch = Partial<NewProduct>` |
+| `src/product-service.ts` | + `getPage`, `createProduct`, `updateProduct`, `deleteProduct` |
+| `src/http-service.ts` | `HttpMethod`, `createRequestInit`, нові методи; 404 - `NotFoundError` для GET, PATCH і DELETE |
+| `src/mock-service.ts` | нові методи на масиві в пам'яті, `createId` у налаштуваннях (за замовчуванням `crypto.randomUUID()`) |
+| `src/parse.ts` | + `isPageResponse`, `parsePageResponse` (номер сторінки - `prev + 1` або `first`) |
+| `src/catalog-query.ts` | `readCatalogQuery`, `writeCatalogQuery`, `buildWhere`, `buildCatalogParams`, `buildCatalogUrl` |
+| `src/paginate.ts`, `src/pagination-view.ts`, `src/filter-form.ts` | поділ на сторінки для імітації, перемикач сторінок, форма фільтрів |
+| `src/item-diff.ts` | `EDITABLE_FIELDS`, `READONLY_FIELDS`, `diffItem` з узагальненою `copyField`, `isEmptyPatch` |
+| `src/form-state.ts`, `src/notice.ts` | стан очікування форми; повідомлення `?notice=created` / `deleted` з фіксованого набору |
+
+Стан каталогу - в адресі: `q`, `category`, `inStock`, `sort`, `page` (значення за замовчуванням не записуються, некоректні замінюються). Набір пошуку - `replaceState`, перехід сторінкою, зміна фільтрів і скидання - `pushState`, `popstate` відновлює форму й каталог; номер за межами виправляється в адресі. Варіант 6: фільтр за категорією (як регіон), сортування за назвою й ціною (як денний бюджет); характеристики й фасування (як кліматична таблиця) у формі не редагуються й беруться з вихідного товару.
+
+Форми адміністратора: створення - `POST` і перехід на сторінку нового товару з «Позицію додано»; редагування - `PATCH` лише зі зміненими полями або «Змін немає»; видалення - підтвердження в `<dialog>` (`showModal()`), `DELETE` і «Позицію видалено» в каталозі. На час запиту кнопки вимкнено, форма `aria-busy="true"`; запити зміни автоматично не повторюються.
+
+**Перевірки.** Тимчасовий модуль `src/checks.ts` (22 перевірки: запити POST/PATCH/DELETE через `fetch`, що записує метод, `Content-Type` і тіло; 404 для PATCH; `readCatalogQuery`, `writeCatalogQuery`, `buildCatalogParams`, `paginate`, `parsePageResponse`; `diffItem` і повнота полів; створення, зміна й видалення в імітації; `readNotice`) виконувався `npm run checks` без `Assertion failed` і видалений перед фінальним комітом.
+
+**Експерименти** (подробиці - у звіті): перед PATCH браузер надсилає OPTIONS (204, `Access-Control-Allow-Methods`); PUT лише з назвою й ціною стирає решту полів, товар зникає з каталогу; `?page=99` стає `?page=3`, `?category=juice&sort=random` - порожньою адресою; «Назад» відновлює сторінку й сортування; порядок назв із сервера збігся з `Intl.Collator('uk-UA')`; без вимкнення кнопок подвійне натискання дає два POST і два записи; POST з ціною-рядком сервер приймає, а клієнт відкидає запис; збереження товару, видаленого в іншій вкладці, - «Позицію не знайдено»; на GitHub Pages зміни зникають після перезавантаження.
 
 ## REST API (ЛР 14)
 
@@ -260,4 +296,4 @@ npm run typecheck    # лише перевірка типів (tsc --noEmit)
 
 ## Сайт
 
-https://konoplyai.github.io/Lab14/ (на GitHub Pages сайт працює з імітацією сервісу)
+https://konoplyai.github.io/Lab15/ (на GitHub Pages сайт працює з імітацією сервісу: зміни живуть до перезавантаження сторінки)
