@@ -1,0 +1,1 @@
+{"version":3,"file":"catalog-query.js","sourceRoot":"","sources":["../../src/types/catalog-query.ts"],"names":[],"mappings":"AAeA,MAAM,CAAC,MAAM,aAAa,GAA2B,MAAM,CAAC,MAAM,CAAC;IACjE,KAAK,EAAE,EAAE;IACT,QAAQ,EAAE,KAAK;IACf,OAAO,EAAE,KAAK;IACd,IAAI,EAAE,WAAW;IACjB,IAAI,EAAE,CAAC;CACR,CAAC,CAAC;AAEH,mCAAmC;AACnC,MAAM,CAAC,MAAM,QAAQ,GAAG,CAAC,CAAC"}
