@@ -9,6 +9,7 @@
     "watch": "tsc --watch",
     "typecheck": "tsc --noEmit",
     "api": "json-server api/db.json --port 3000",
+    "checks": "tsc && node js/checks.js",
     "api:reset": "node -e \"require('node:fs').copyFileSync('api/db.seed.json', 'api/db.json')\""
   },
   "devDependencies": {
