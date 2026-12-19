@@ -1,9 +1,15 @@
 /**
  * Точка входу сторінки адміністрування: форма додавання товару.
- * Знаходить елементи, формує контекст валідації, реєструє обробники
- * й викликає функції інших модулів.
+ * Після валідації товар надсилається на сервер (POST); id призначає
+ * сервер, і користувача переводять на сторінку деталей нового товару.
  */
-import { products } from './data.js';
+import { readMockOptions } from './mock-service.js';
+import { createService } from './create-service.js';
+import { readDataSource } from './config.js';
+import { describeError } from './load-state.js';
+import { DEFAULT_RETRY, retry } from './retry.js';
+import { setPending } from './form-state.js';
+import { buildDetailsUrl } from './format.js';
 import { requireElement } from './dom.js';
 import { PRODUCT_DEPENDENCIES, PRODUCT_RULES } from './validators.js';
 import {
@@ -17,9 +23,9 @@ import {
 } from './form-validation.js';
 import type { RuleContext } from './form-validation.js';
 import { formDataToItem, imageNameFromFile, readFormValues } from './form-data.js';
-import { hidePreview, renderPreview } from './preview.js';
+import { hidePreview } from './preview.js';
 import { todayIso } from './dates.js';
-import type { Product } from './types/product.js';
+import type { NewProduct, Product } from './types/product.js';
 
 const RULES = toLookup(PRODUCT_RULES);
 const DEPENDENCIES = toLookup(PRODUCT_DEPENDENCIES);
@@ -29,25 +35,49 @@ const form = requireElement('#product-form', HTMLFormElement);
 const summary = requireElement('#product-form-errors', HTMLDivElement);
 const status = requireElement('#product-form-status', HTMLParagraphElement);
 const preview = requireElement('#product-form-preview', HTMLElement);
-const template = requireElement('#product-card-template', HTMLTemplateElement);
 
 // Скрипт бере показ помилок на себе; без скрипта працює вбудована валідація
 form.noValidate = true;
 form.classList.add('form--enhanced');
 connectErrorSummary(summary);
 
+const service = createService(readDataSource(new URL(window.location.href)), readMockOptions(window.location.search));
+
+// Унікальність назви (ЛР 10) перевіряється за списком товарів із сервісу
+let products: readonly Product[] = [];
+void retry(() => service.getProducts(), DEFAULT_RETRY)
+  .then((items) => {
+    products = items;
+  })
+  .catch((error: unknown) => {
+    console.error(error);
+  });
+
 function buildContext(): RuleContext {
   return { items: products, currentId: null, today: todayIso(new Date()), values: readFormValues(form) };
 }
 
-/** Новий id - наступний після найбільшого числового; масив products не змінюється. */
-function nextId(items: readonly Product[]): string {
-  return String(Math.max(0, ...items.map((product) => Number(product.id) || 0)) + 1);
+/**
+ * Песимістичне оновлення: результат показується лише після відповіді
+ * сервера. Запит зміни не повторюється автоматично - повторений POST
+ * міг би створити дублікат; у разі невдачі користувач повторить сам.
+ */
+async function createProduct(item: NewProduct): Promise<void> {
+  setPending(form, status, true, 'Збереження…');
+  try {
+    const created = await service.createProduct(item);
+    const url = new URL(buildDetailsUrl(created.id, window.location.href));
+    url.searchParams.set('notice', 'created');
+    window.location.assign(url);
+  } catch (error) {
+    console.error(error);
+    setPending(form, status, false, `Не вдалося додати товар. ${describeError(error).message}`);
+    return;
+  }
+  setPending(form, status, false);
 }
 
 connectLiveValidation(form, { rules: RULES, dependencies: DEPENDENCIES, getContext: buildContext });
-
-let imageUrl: string | null = null;
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -68,16 +98,7 @@ form.addEventListener('submit', (event) => {
     reportInvalidField(form, result.field, PARSE_ERROR);
     return;
   }
-  const item: Product = { id: nextId(products), ...result.item };
-  if (imageUrl !== null) {
-    URL.revokeObjectURL(imageUrl);
-    imageUrl = null;
-  }
-  if (file instanceof File && file.size > 0) {
-    imageUrl = URL.createObjectURL(file);
-  }
-  renderPreview(preview, item, template, window.location.href, imageUrl);
-  status.textContent = `Товар «${item.title}» перевірено. Нижче - картка й дані, які в ЛР 15 буде надіслано на сервер.`;
+  void createProduct(result.item);
 });
 
 form.addEventListener('reset', () => {
