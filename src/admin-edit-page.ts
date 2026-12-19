@@ -43,6 +43,9 @@ const breadcrumb = requireElement('.breadcrumbs__current', HTMLAnchorElement);
 const form = requireElement('#product-edit-form', HTMLFormElement);
 const summary = requireElement('#product-edit-form-errors', HTMLDivElement);
 const status = requireElement('#product-edit-form-status', HTMLParagraphElement);
+const deleteButton = requireElement('#delete-button', HTMLButtonElement);
+const dialog = requireElement('#delete-dialog', HTMLDialogElement);
+const dialogText = requireElement('#delete-text', HTMLParagraphElement);
 
 // Товар, з яким порівнюються зміни; після збереження - об'єкт, який повернув сервер
 let original: Product | null = null;
@@ -104,6 +107,41 @@ async function save(product: Product, edited: NewProduct): Promise<void> {
     setPending(form, status, false, `Не вдалося зберегти зміни. ${describeError(error).message}`);
   }
 }
+
+/** Видалення незворотне: виконується лише після підтвердження в діалозі. */
+async function remove(product: Product): Promise<void> {
+  setPending(form, status, true, 'Видалення…');
+  try {
+    await service.deleteProduct(product.id);
+    const url = new URL('index.html', window.location.href);
+    url.searchParams.set('notice', 'deleted');
+    window.location.assign(url);
+  } catch (error) {
+    console.error(error);
+    setPending(form, status, false);
+    if (error instanceof NotFoundError) {
+      showNotFound();
+      return;
+    }
+    status.textContent = `Не вдалося видалити товар. ${describeError(error).message}`;
+  }
+}
+
+// <dialog> замість window.confirm: showModal() робить решту сторінки недоступною
+deleteButton.addEventListener('click', () => {
+  if (original === null) {
+    return;
+  }
+  dialogText.textContent = `Товар «${original.title}» буде видалено з каталогу. Цю дію не можна скасувати.`;
+  dialog.returnValue = '';
+  dialog.showModal();
+});
+
+dialog.addEventListener('close', () => {
+  if (dialog.returnValue === 'confirm' && original !== null) {
+    void remove(original);
+  }
+});
 
 form.noValidate = true;
 form.classList.add('form--enhanced');

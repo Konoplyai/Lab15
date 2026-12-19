@@ -163,6 +163,7 @@
         <p class="form__actions">
           <button class="button button--primary" type="submit">Зберегти зміни</button>
           <button class="button button--secondary" type="reset">Скасувати зміни</button>
+          <button class="button button--danger" type="button" id="delete-button">Видалити товар</button>
         </p>
       </form>
       <p class="form__status" id="product-edit-form-status" aria-live="polite"></p>
@@ -227,8 +228,19 @@
     <section class="not-found" id="edit-not-found" aria-labelledby="edit-not-found-title" hidden>
       <h2 id="edit-not-found-title">Позицію не знайдено</h2>
       <p class="not-found__lead">Товару з таким ідентифікатором немає в каталозі, тож редагувати нічого.</p>
-      <p><a href="./admin.html">Повернутися до адміністрування</a></p>
+      <p><a href="./index.html">Перейти до каталогу</a> або <a href="./admin.html">повернутися до адміністрування</a></p>
     </section>
+
+    <dialog class="dialog" id="delete-dialog" aria-labelledby="delete-title">
+      <form method="dialog">
+        <h2 id="delete-title">Видалити товар?</h2>
+        <p class="dialog__text" id="delete-text">Цю дію не можна скасувати.</p>
+        <p class="form__actions">
+          <button class="button button--secondary" value="cancel" autofocus>Скасувати</button>
+          <button class="button button--danger" value="confirm">Видалити</button>
+        </p>
+      </form>
+    </dialog>
   </main>
 
   <footer class="site-footer page__footer" id="contacts">

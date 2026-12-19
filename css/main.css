@@ -1468,6 +1468,34 @@
     max-inline-size: var(--text-width);
   }
 
+  /* --- Видалення товару (ЛР 15): кнопка й діалог підтвердження --- */
+  .button--danger {
+    border-color: #a12a1a;
+    background-color: #a12a1a;
+    color: #fff;
+  }
+
+  .button--danger:hover {
+    background-color: #82200f;
+  }
+
+  .dialog {
+    max-inline-size: min(28rem, 100% - 2 * var(--space-l));
+    padding: var(--space-l);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-m);
+    background-color: var(--color-surface);
+    color: inherit;
+  }
+
+  .dialog::backdrop {
+    background-color: rgb(0 0 0 / 0.45);
+  }
+
+  .dialog h2 {
+    margin-block-start: 0;
+  }
+
   /* --- Перемикач сторінок каталогу (ЛР 15) --- */
   .pagination {
     margin-block-start: var(--space-xl);
