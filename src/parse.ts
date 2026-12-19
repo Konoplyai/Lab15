@@ -7,6 +7,7 @@
  */
 import { isCategory, isRating, isSeason } from './guards.js';
 import type { Product, ProductPackage, ProductSpec, Season } from './types/product.js';
+import type { Page } from './types/catalog-query.js';
 import type { ProductReview } from './types/review.js';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -95,4 +96,43 @@ export function parseList<T>(json: string, isItem: (value: unknown) => value is 
 export function parseOne<T>(json: string, isItem: (value: unknown) => value is T): T | null {
   const data: unknown = JSON.parse(json);
   return isItem(data) ? data : null;
+}
+
+/* ---------- Сторінка json-server (ЛР 15) ---------- */
+
+/** Відповідь на запит з _page: { first, prev, next, last, pages, items, data }. */
+export interface PageResponse {
+  first: number;
+  prev: number | null;
+  pages: number;
+  items: number;
+  data: unknown[];
+}
+
+export function isPageResponse(value: unknown): value is PageResponse {
+  return isRecord(value)
+    && isNumber(value.first)
+    && (value.prev === null || isNumber(value.prev))
+    && isNumber(value.pages)
+    && isNumber(value.items)
+    && Array.isArray(value.data);
+}
+
+/**
+ * Сторінка з тексту відповіді. Номер поточної сторінки сервер не
+ * передає: це prev + 1 або first. Некоректні елементи відкидаються;
+ * не той формат (наприклад, масив замість об'єкта) - null.
+ */
+export function parsePageResponse<T>(json: string, isItem: (value: unknown) => value is T): Page<T> | null {
+  const data: unknown = JSON.parse(json);
+  if (!isPageResponse(data)) {
+    return null;
+  }
+  const values: readonly unknown[] = data.data;
+  return {
+    data: values.filter(isItem),
+    page: data.prev === null ? data.first : data.prev + 1,
+    pages: data.pages,
+    total: data.items,
+  };
 }

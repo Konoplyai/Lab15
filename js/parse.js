@@ -82,4 +82,30 @@ export function parseOne(json, isItem) {
     const data = JSON.parse(json);
     return isItem(data) ? data : null;
 }
+export function isPageResponse(value) {
+    return isRecord(value)
+        && isNumber(value.first)
+        && (value.prev === null || isNumber(value.prev))
+        && isNumber(value.pages)
+        && isNumber(value.items)
+        && Array.isArray(value.data);
+}
+/**
+ * Сторінка з тексту відповіді. Номер поточної сторінки сервер не
+ * передає: це prev + 1 або first. Некоректні елементи відкидаються;
+ * не той формат (наприклад, масив замість об'єкта) - null.
+ */
+export function parsePageResponse(json, isItem) {
+    const data = JSON.parse(json);
+    if (!isPageResponse(data)) {
+        return null;
+    }
+    const values = data.data;
+    return {
+        data: values.filter(isItem),
+        page: data.prev === null ? data.first : data.prev + 1,
+        pages: data.pages,
+        total: data.items,
+    };
+}
 //# sourceMappingURL=parse.js.map
